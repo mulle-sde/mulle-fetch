@@ -395,6 +395,13 @@ fetch::operation::_operation()
    local rc
    local localtype
    local proposed_sourcetype
+   local clibmode
+
+   if [ "${sourcetype}" = 'clib' ]
+   then
+      clibmode="`fetch::source::get_option "${sourceoptions}" "clibmode"`"
+      clibmode="${clibmode:-${MULLE_FETCH_CLIB_MODE:-}}"
+   fi
 
    log_setting "sourcetype: ${sourcetype}"
 
@@ -426,7 +433,13 @@ fetch::operation::_operation()
       ;;
 
       *)
-         found="`fetch::operation::get_local_item "$@"`"
+         found=''
+         if [ "${sourcetype}" = 'clib' -a "${clibmode}" = 'deep-copy' ]
+         then
+            log_fluff "Skipping local clib search for deep-copy"
+         else
+            found="`fetch::operation::get_local_item "$@"`"
+         fi
          if [ ! -z "${found}" ]
          then
             log_debug "local item found: ${found}"
@@ -508,8 +521,8 @@ fetch::operation::_operation()
          'clib')
             include "array"
 
-            r_assoc_array_set "${sourceoptions}" "clibaction" "${proposed_sourcetype}"
-            sourceoptions="${RVAL}"
+            r_assoc_array_set "${sourceoptions}" "cliblocal" 'YES'
+            sourceoptions="${RVAL//$'\n'/,}"
          ;;
       esac
    fi

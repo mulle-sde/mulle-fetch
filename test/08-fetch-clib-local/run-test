@@ -1,0 +1,144 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+run_mulle_fetch()
+{
+   log_fluff "####################################"
+   log_fluff ${MULLE_FETCH} ${MULLE_FETCH_FLAGS} "$@"
+   log_fluff "####################################"
+
+   exekutor ${MULLE_FETCH} ${MULLE_FETCH_FLAGS} "$@"
+}
+
+
+expect_file()
+{
+   local filename="$1"
+
+   if [ ! -f "${filename}" ]
+   then
+      fail "Expected file \"${filename}\""
+   fi
+}
+
+
+expect_no_file()
+{
+   local filename="$1"
+
+   if [ -e "${filename}" ]
+   then
+      fail "Did not expect file \"${filename}\""
+   fi
+}
+
+
+expect_readonly_file()
+{
+   local filename="$1"
+
+   expect_file "${filename}"
+   if [ -w "${filename}" ]
+   then
+      fail "Expected write protected file \"${filename}\""
+   fi
+}
+
+
+expect_symlink()
+{
+   local filename="$1"
+
+   if [ ! -L "${filename}" ]
+   then
+      fail "Expected symlink \"${filename}\""
+   fi
+}
+
+
+main()
+{
+   MULLE_FETCH_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local directory
+   local bin
+   local outdir
+   local symlink_out
+   local search
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL:-/tmp/exekutor}"
+   bin="${directory}/bin"
+   outdir="${directory}/out"
+   search="${directory}/search"
+
+   mkdir_if_missing "${bin}"
+
+   # nameguess maps the clib url onto a directory in the search path
+   cat > "${bin}/mulle-domain" <<'EOF_DOMAIN'
+#! /bin/sh
+printf '%s\n' pkg
+EOF_DOMAIN
+
+   chmod +x "${bin}/mulle-domain"
+
+   # a local clib repository discoverable through the search path
+   mkdir -p "${search}/pkg/src"
+   cat > "${search}/pkg/clib.json" <<'EOF_JSON'
+{
+   "repo": "example/pkg",
+   "version": "1.2.3",
+   "src": [ "src/one.h", "src/two.m" ]
+}
+EOF_JSON
+   printf '%s\n' one > "${search}/pkg/src/one.h"
+   printf '%s\n' two > "${search}/pkg/src/two.m"
+
+   PATH="${bin}:${PATH}"
+   export PATH
+
+   # clibmode=copy of a locally found clib item must write protect the copied
+   # files. This used to break because the cliblocal marker was injected into
+   # the options in the assoc-array (newline) format and then reparsed as comma
+   # separated, wiping out clibmode and with it the writeprotect.
+   run_mulle_fetch fetch --copy -l "${search}" -s clib -o clibmode=copy \
+      'clib:example/pkg@*' "${outdir}" || exit 1
+
+   expect_readonly_file "${outdir}/one.h"
+   expect_readonly_file "${outdir}/two.m"
+   expect_no_file "${outdir}/clib.json"
+   log_verbose "----- copy PASSED -----"
+
+   # clibmode=symlink must create symlinks even though the locally found
+   # repository is passed along as a relative path containing "..".
+   symlink_out="${directory}/symlink-out"
+
+   run_mulle_fetch fetch --copy -l "${search}" -s clib -o clibmode=symlink \
+      'clib:example/pkg@*' "${symlink_out}" || exit 1
+
+   expect_symlink "${symlink_out}/one.h"
+   expect_symlink "${symlink_out}/two.m"
+   expect_no_file "${symlink_out}/clib.json"
+   log_info "----- ALL PASSED -----"
+}
+
+
+init()
+{
+   MULLE_FETCH="${MULLE_FETCH:-${PWD}/../../mulle-fetch}"
+}
+
+
+init "$@"
+main "$@"

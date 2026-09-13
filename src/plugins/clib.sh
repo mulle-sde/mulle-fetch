@@ -51,25 +51,35 @@ fetch::plugin::clib::fetch_project()
    local absolute
    local hardlink
    local writeprotect
-   local mode
+   local cliblocal
+   local clibmode
    local action
 
    include "array"
 
-   r_assoc_array_get "${sourceoptions}" "clibaction"
-   action="${RVAL}"
+   r_assoc_array_get "${sourceoptions}" "cliblocal"
+   cliblocal="${RVAL}"
 
-   if [ ! -z "${action}" ]
+   r_assoc_array_get "${sourceoptions}" "clibmode"
+   clibmode="${RVAL:-${MULLE_FETCH_CLIB_MODE}}"
+
+   # A remote clib package with clibmode=copy uses the same manifest-src
+   # copier as a locally discovered package. Otherwise clib recursively installs
+   # every dependency into the node's output directory.
+   if [ -z "${cliblocal}" -a "${clibmode}" = 'copy' ]
+   then
+      fetch::plugin::clib::checkout_project_copy "$@"
+      return $?
+   fi
+
+   if [ ! -z "${cliblocal}" ]
    then
       absolute="${OPTION_ABSOLUTE_SYMLINK:-NO}"
       hardlink='NO'
       writeprotect='NO'
       action="copy"
 
-      r_assoc_array_get "${sourceoptions}" "clibmode"
-      mode="${RVAL:-${MULLE_FETCH_CLIB_MODE}}"
-
-      case "${mode}" in
+      case "${clibmode}" in
          '')
             # no change !
          ;;
@@ -90,7 +100,7 @@ fetch::plugin::clib::fetch_project()
          ;;
 
          *)
-            fail "Unknown clibmode \"${mode}\""
+            fail "Unknown clibmode \"${clibmode}\""
          ;;
       esac
 
@@ -116,6 +126,67 @@ clib ${C_RESET_BOLD}${url}"
 
    fetch::plugin::clib::checkout_project "$@"
    return $?
+}
+
+
+fetch::plugin::clib::checkout_project_copy()
+{
+   log_entry "fetch::plugin::clib::checkout_project_copy" "$@"
+
+   [ $# -lt 8 ] && _internal_fail "parameters missing"
+
+   local name="$2"
+   local url="$3"
+   local branch="$4"
+   local dstdir="$8"
+
+   local user_repo
+   local repo
+   local version
+   local tmpdir
+   local checkout
+   local giturl
+   local clone_options
+
+   user_repo="${url#clib:}"
+   repo="${user_repo%@*}"
+   version="${user_repo#*@}"
+
+   # tolerate a trailing slash such as "clib:user/repo/@branch", which would
+   # otherwise form the invalid clone url "https://github.com/user/repo/.git"
+   repo="${repo%/}"
+
+   if [ "${repo}" = "${user_repo}" ]
+   then
+      version=''
+   fi
+
+   [ -n "${branch}" ] && version="${branch}"
+   [ -z "${version}" -o "${version}" = '*' ] && version='master'
+
+   [ -z "${repo}" ] && fail "Could not determine repository from clib URL \"${url}\""
+
+   r_make_tmp_directory || return 1
+   tmpdir="${RVAL}"
+   checkout="${tmpdir}/${name}"
+   giturl="https://github.com/${repo}.git"
+   clone_options="--depth 1 --single-branch --branch ${version}"
+
+   _log_info "Fetching ${C_MAGENTA}${C_BOLD}${name}${C_INFO} from git \
+${C_RESET_BOLD}${giturl} for clibmode=copy"
+
+   exekutor git ${OPTION_TOOL_FLAGS} clone ${clone_options} -- \
+      "${giturl}" "${checkout}" >&2 || \
+      fail "Could not clone clib repository \"${repo}\" for clibmode=copy"
+
+   # Use the existing local-manifest copier. It copies only .src entries from
+   # clib.json and deliberately does not install the manifest dependencies.
+   fetch::plugin::clib::symlink_or_copy "copy" \
+                                        "${checkout}" \
+                                        "${dstdir}" \
+                                        "NO" \
+                                        "NO" \
+                                        "YES"
 }
 
 
@@ -156,6 +227,8 @@ ${C_MAGENTA}${C_BOLD}${name}${C_WARNING} ignored by clib"
    if [ ! -z "${branch}" ]
    then
       user_repo="${user_repo%@*}"
+      # tolerate a trailing slash such as "clib:user/repo/@branch"
+      user_repo="${user_repo%/}"
       user_repo="${user_repo}@${branch}"
    fi
 
@@ -442,7 +515,7 @@ fetch::plugin::clib::symlink_or_copy()
    local hardlink="${5:-}"
    local writeprotect="${6:-}"
 
-   r_absolutepath "${url}"
+   r_simplified_absolutepath "${url}"
    url="${RVAL}"
 
    local clib_json
@@ -492,7 +565,7 @@ fetch::plugin::clib::symlink_or_copy()
    local linkdst
    local directory
 
-   r_absolutepath "${dstdir}"
+   r_simplified_absolutepath "${dstdir}"
    directory="${RVAL}"
 
    mkdir_if_missing "${directory}"

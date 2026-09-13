@@ -189,6 +189,23 @@ mulle-fetch fetch --recursive <url>
 mulle-fetch fetch <url> <directory>
 ```
 
+### clib Source Modes
+For clib repositories, the `clibmode` source option controls whether manifest dependencies are installed:
+
+```bash
+# Copy only the files listed in the package's clib.json src array.
+# Remote repositories are cloned temporarily to apply the same behavior as
+# local repositories.
+mulle-fetch fetch -s clib -o clibmode=copy \
+   clib:owner/package@* src/package
+
+# Use clib's normal recursive installation, including clib.json dependencies.
+mulle-fetch fetch -s clib -o clibmode=deep-copy \
+   clib:owner/package@* src/package
+```
+
+`copy` is the flat, manifest-source-only mode and is useful when dependencies are managed separately by the project. `deep-copy` invokes `clib install` and recursively installs the package's clib dependencies into the output directory. The default can be selected with `MULLE_FETCH_CLIB_MODE`.
+
 ### Environment Configuration
 ```bash
 # Custom archive cache

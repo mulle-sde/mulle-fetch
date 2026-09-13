@@ -1,0 +1,150 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+run_mulle_fetch()
+{
+   log_fluff "####################################"
+   log_fluff ${MULLE_FETCH} ${MULLE_FETCH_FLAGS} "$@"
+   log_fluff "####################################"
+
+   exekutor ${MULLE_FETCH} ${MULLE_FETCH_FLAGS} "$@"
+}
+
+
+expect_file()
+{
+   local filename="$1"
+
+   if [ ! -f "${filename}" ]
+   then
+      fail "Expected file \"${filename}\""
+   fi
+}
+
+
+expect_no_file()
+{
+   local filename="$1"
+
+   if [ -e "${filename}" ]
+   then
+      fail "Did not expect file \"${filename}\""
+   fi
+}
+
+
+main()
+{
+   MULLE_FETCH_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local directory
+   local bin
+   local copy_out
+   local normal_out
+   local search
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL:-/tmp/exekutor}"
+   bin="${directory}/bin"
+   copy_out="${directory}/copy-out"
+   normal_out="${directory}/normal-out"
+   search="${directory}/search"
+
+   mkdir_if_missing "${bin}"
+
+   # The fake git creates a clib repository containing three manifest source
+   # files, one extra source file, and a dependency that must not be copied.
+   cat > "${bin}/git" <<'EOF_GIT'
+#! /bin/sh
+set -eu
+
+[ "$1" = 'clone' ] || exit 99
+shift
+
+target=''
+for arg in "$@"
+do
+   target="${arg}"
+done
+
+mkdir -p "${target}/src" "${target}/asset/dox/api/toc"
+cat > "${target}/clib.json" <<'EOF_JSON'
+{
+   "repo": "example/pkg",
+   "version": "1.2.3",
+   "src": [ "src/one.h", "src/two.m", "asset/dox/api/toc/index.md" ],
+   "dependencies": { "other/dep": "*" }
+}
+EOF_JSON
+printf '%s\n' one > "${target}/src/one.h"
+printf '%s\n' two > "${target}/src/two.m"
+printf '%s\n' index > "${target}/asset/dox/api/toc/index.md"
+printf '%s\n' dependency > "${target}/src/dependency-only.h"
+EOF_GIT
+
+   cat > "${bin}/mulle-domain" <<'EOF_DOMAIN'
+#! /bin/sh
+printf '%s\n' pkg
+EOF_DOMAIN
+
+   mkdir -p "${search}/pkg"
+   printf '%s\n' '{"repo":"example/pkg","version":"1.2.3","src":["src/one.h"],"dependencies":{"other/dep":"*"}}' > "${search}/pkg/clib.json"
+
+   # Normal clibmode=deep-copy must invoke clib for remote packages.
+   cat > "${bin}/clib" <<EOF_CLIB
+#! /bin/sh
+printf '%s\\n' "\$*" > "${directory}/clib.args"
+exit 0
+EOF_CLIB
+
+   chmod +x "${bin}/git" "${bin}/clib" "${bin}/mulle-domain"
+   PATH="${bin}:${PATH}"
+   export PATH
+
+   run_mulle_fetch fetch -s clib -o clibmode=copy \
+      'clib:example/pkg@*' "${copy_out}" || exit 1
+
+   expect_file "${copy_out}/one.h"
+   expect_file "${copy_out}/two.m"
+   expect_file "${copy_out}/index.md"
+   expect_no_file "${copy_out}/dependency-only.h"
+   expect_no_file "${copy_out}/clib.json"
+   expect_no_file "${copy_out}/dep"
+   expect_no_file "${directory}/clib.args"
+   log_verbose "----- copy PASSED -----"
+
+   rm -f "${directory}/clib.args"
+   run_mulle_fetch fetch -l "${search}" -s clib -o clibmode=deep-copy \
+      'clib:example/pkg@*' "${normal_out}" || exit 1
+
+   expect_file "${directory}/clib.args"
+   if grep -q '^install --out ' "${directory}/clib.args"
+   then
+      :
+   else
+      fail "clibmode=deep-copy did not invoke clib install: `cat "${directory}/clib.args"`"
+   fi
+   expect_no_file "${directory}/git.args"
+   log_info "----- ALL PASSED -----"
+}
+
+
+init()
+{
+   MULLE_FETCH="${MULLE_FETCH:-${PWD}/../../mulle-fetch}"
+}
+
+
+init "$@"
+main "$@"
