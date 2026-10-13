@@ -8,6 +8,6 @@
       reponame="mulle-fetch";
       homepage="https://github.com/mulle-sde/mulle-fetch";
       license="BSD-3-Clause";
-      version="4.2.2"
+      version="4.3.0"
    };
 }
