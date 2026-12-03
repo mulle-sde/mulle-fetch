@@ -79,14 +79,22 @@ fetch::plugin::symlink::fetch_project()
       branch="${tag}"
    fi
 
-   if [ "${branch}" != "${GIT_DEFAULT_BRANCH:-master}" -a "${branch}" != "latest" -a ! -z "${branch}" ]
-   then
-      _log_warning "warning: The intended ${branchlabel} ${C_RESET_BOLD}${branch}${C_WARNING} \
+   # "latest" and its channel tags ("latest-<epoch>", e.g. "latest-0.30",
+   # or "latest-prerelease") are moving pointers, just like the default
+   # branch. A symlinked checkout is the expected setup for those, so don't
+   # warn that the requested ref was ignored.
+   case "${branch}" in
+      ""|"latest"|"latest-"*|"${GIT_DEFAULT_BRANCH:-master}")
+      ;;
+
+      *)
+         _log_warning "warning: The intended ${branchlabel} ${C_RESET_BOLD}${branch}${C_WARNING} \
 may have been ignored, because the repository is symlinked."
-      # this can be often more confusing so just issue onv erbosr
-      _log_verbose "If you want to checkout this ${branchlabel} you may want to:
+         # this can be often more confusing so just issue onv erbosr
+         _log_verbose "If you want to checkout this ${branchlabel} you may want to:
    ${C_RESET}(cd ${dstdir}; git checkout ${OPTION_TOOL_OPTIONS} \"${branch}\" )${C_WARNING}"
-   fi
+      ;;
+   esac
 }
 
 
