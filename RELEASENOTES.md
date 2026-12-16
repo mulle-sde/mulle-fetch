@@ -1,7 +1,8 @@
 ## 4.3.0
 
 
-* clib copy code was flat local and now is also flat remote
+* Suppress the "intended ref may have been ignored" warning for channel tags such as `latest-0.30` or `latest-prerelease`, which are moving pointers like the default branch
+* Keep the warning for actually pinned refs that a copied or symlinked checkout may not honor
 
 
 ### 4.2.2
